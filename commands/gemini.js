@@ -1,36 +1,77 @@
 const { callGeminiAPI } = require('../utils/callGeminiAPI');
 
+const MAX_MESSAGE_LENGTH = 2000;
+
 module.exports = {
   name: 'gemini',
   description: 'Ask a question to the Gemini AI',
   author: 'ChatGPT',
-  async execute(senderId, args, pageAccessToken, sendMessage) {
-    const prompt = args.join(' ');
-    try {
-      sendMessage(senderId, { text: 'Please wait, I am processing your request...' }, pageAccessToken);
-      const response = await callGeminiAPI(prompt);
 
-      // Split the response into chunks if it exceeds 2000 characters
-      const maxMessageLength = 2000;
-      if (response.length > maxMessageLength) {
-        const messages = splitMessageIntoChunks(response, maxMessageLength);
-        for (const message of messages) {
-          sendMessage(senderId, { text: message }, pageAccessToken);
-        }
-      } else {
-        sendMessage(senderId, { text: response }, pageAccessToken);
+  async execute(senderId, args, pageAccessToken, sendMessage) {
+    const prompt = Array.isArray(args) ? args.join(' ').trim() : '';
+
+    if (!prompt) {
+      return sendMessage(
+        senderId,
+        { text: 'Please provide a question after the /gemini command.' },
+        pageAccessToken
+      );
+    }
+
+    try {
+      await sendMessage(
+        senderId,
+        { text: 'Please wait, I am processing your request...' },
+        pageAccessToken
+      );
+
+      const response = await callGeminiAPI(prompt);
+      const text = typeof response === 'string' ? response.trim() : '';
+
+      if (!text) {
+        throw new Error('Gemini API returned an empty response');
+      }
+
+      const messages = splitMessageIntoChunks(text, MAX_MESSAGE_LENGTH);
+
+      for (const message of messages) {
+        await sendMessage(
+          senderId,
+          { text: message },
+          pageAccessToken
+        );
       }
     } catch (error) {
       console.error('Error calling Gemini API:', error);
-      sendMessage(senderId, { text: 'Sorry, there was an error processing your request.' }, pageAccessToken);
+      await sendMessage(
+        senderId,
+        { text: 'Sorry, there was an error processing your request. Please try again later.' },
+        pageAccessToken
+      );
     }
   }
 };
 
 function splitMessageIntoChunks(message, chunkSize) {
   const chunks = [];
-  for (let i = 0; i < message.length; i += chunkSize) {
-    chunks.push(message.slice(i, i + chunkSize));
+
+  for (let start = 0; start < message.length; start += chunkSize) {
+    let end = Math.min(start + chunkSize, message.length);
+
+    if (end < message.length) {
+      const lastSpace = message.lastIndexOf(' ', end);
+      if (lastSpace > start) {
+        end = lastSpace;
+      }
+    }
+
+    chunks.push(message.slice(start, end).trim());
+
+    // Skip the whitespace where the chunk ended on a word boundary.
+    if (message[end] === ' ') {
+      start = end;
+    }
   }
-  return chunks;
+
+  return chunks.filter(Boolean);
 }
